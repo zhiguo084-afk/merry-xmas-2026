@@ -100,6 +100,7 @@
   var masterGain = null;
   var musicBus = null;
   var reverbSend = null;
+  var iosUnlockAudio = null;
   var isMuted = false;
   var isStarted = false;
   var bgmRunning = false;
@@ -135,10 +136,10 @@
     compressor.release.value = 0.15;
 
     masterGain = ctx.createGain();
-    masterGain.gain.value = isMuted ? 0.0001 : 0.72;
+    masterGain.gain.value = isMuted ? 0.0001 : 0.96;
 
     musicBus = ctx.createGain();
-    musicBus.gain.value = 0.85;
+    musicBus.gain.value = 1.0;
 
     // Warm music-box stereo room echo feedback loop
     reverbSend = ctx.createGain();
@@ -238,10 +239,10 @@
         var bassNote = ev[2];
         var durBeats = ev[3];
         if (melNote && NOTE_FREQ[melNote]) {
-          playMusicBoxNote(NOTE_FREQ[melNote], playAt, 0.21, Math.min(2.1, 0.85 + durBeats * 0.48));
+          playMusicBoxNote(NOTE_FREQ[melNote], playAt, 0.34, Math.min(2.1, 0.85 + durBeats * 0.48));
         }
         if (bassNote && NOTE_FREQ[bassNote]) {
-          playMusicBoxNote(NOTE_FREQ[bassNote], playAt, 0.11, 1.45);
+          playMusicBoxNote(NOTE_FREQ[bassNote], playAt, 0.18, 1.45);
         }
       }
 
@@ -296,25 +297,54 @@
     playMusicBoxNote(NOTE_FREQ.C6, t + 0.09, 0.15, 1.2);
   }
 
+  function unlockIosPlaybackChannel() {
+    // Playing a tiny silent WAV via <audio> flips iOS WebKit / WeChat from Ambient
+    // (muted by the hardware Silent Switch) to Media Playback channel.
+    if (typeof document === 'undefined') return;
+    try {
+      if (!iosUnlockAudio) {
+        iosUnlockAudio = document.createElement('audio');
+        iosUnlockAudio.setAttribute('playsinline', '');
+        iosUnlockAudio.setAttribute('webkit-playsinline', '');
+        iosUnlockAudio.preload = 'auto';
+        // Minimal valid 44-byte header + 16 bytes silent 8kHz mono PCM WAV
+        iosUnlockAudio.src =
+          'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA';
+      }
+      var p = iosUnlockAudio.play();
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    } catch (e) {
+      // ignore
+    }
+  }
+
   function unlockAndPlay() {
+    unlockIosPlaybackChannel();
     var audioCtx = initAudioContext();
     isStarted = true;
     if (!audioCtx) {
       notifyListeners();
       return;
     }
+
+    var begin = function () {
+      if (!isMuted && masterGain && ctx) {
+        masterGain.gain.setTargetAtTime(0.96, ctx.currentTime, 0.04);
+        playIgniteChime();
+      }
+      startBgm(1.1);
+      notifyListeners();
+    };
+
     if (audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(function () {});
+      audioCtx.resume().then(begin, begin);
+    } else {
+      begin();
     }
-    if (!isMuted) {
-      masterGain.gain.setTargetAtTime(0.72, audioCtx.currentTime, 0.05);
-      playIgniteChime();
-    }
-    startBgm(1.15);
-    notifyListeners();
   }
 
   function toggleMute() {
+    unlockIosPlaybackChannel();
     initAudioContext();
     if (!isStarted) {
       isStarted = true;
@@ -323,7 +353,7 @@
         ctx.resume().catch(function () {});
       }
       if (masterGain && ctx) {
-        masterGain.gain.setTargetAtTime(0.72, ctx.currentTime, 0.06);
+        masterGain.gain.setTargetAtTime(0.96, ctx.currentTime, 0.05);
       }
       startBgm(0.15);
       notifyListeners();
@@ -335,7 +365,7 @@
       if (!isMuted && ctx.state === 'suspended') {
         ctx.resume().catch(function () {});
       }
-      masterGain.gain.setTargetAtTime(isMuted ? 0.0001 : 0.72, ctx.currentTime, 0.06);
+      masterGain.gain.setTargetAtTime(isMuted ? 0.0001 : 0.96, ctx.currentTime, 0.05);
     }
     notifyListeners();
     return !isMuted;
